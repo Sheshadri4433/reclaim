@@ -1,0 +1,413 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedStringList(arr, maxItems, maxItemLen) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen));
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'Electronics',
+        'Bags & Luggage',
+        'Keys & Cards',
+        'Jewelry & Watches',
+        'Documents',
+        'Clothing & Accessories',
+        'Other'
+      ];
+    }
+
+    // --- Validation Blueprints (Synchronized with firebase-blueprint.json) ---
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'seededDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'seededDemo', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.email is string && data.email.size() <= 160
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.seededDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll([
+          'reporterId', 'reporterName', 'type', 'title', 'category', 'description',
+          'locationName', 'locationZone', 'lat', 'lng', 'occurredAt', 'imageUrl',
+          'brand', 'primaryColor', 'material', 'distinguishingMarks', 'condition',
+          'status', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterId', 'reporterName', 'type', 'title', 'category', 'description',
+          'locationName', 'locationZone', 'lat', 'lng', 'occurredAt', 'imageUrl',
+          'brand', 'primaryColor', 'material', 'distinguishingMarks', 'condition',
+          'status', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.reporterId)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 100
+        && data.type in ['lost', 'found']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && isValidCategory(data.category)
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 1000
+        && data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 160
+        && data.locationZone is string && data.locationZone.size() <= 80
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.occurredAt is string && data.occurredAt.size() >= 8 && data.occurredAt.size() <= 40
+        && data.imageUrl is string && data.imageUrl.size() <= 300
+        && data.brand is string && data.brand.size() <= 80
+        && data.primaryColor is string && data.primaryColor.size() <= 60
+        && data.material is string && data.material.size() <= 80
+        && data.distinguishingMarks is string && data.distinguishingMarks.size() <= 300
+        && data.condition is string && data.condition.size() <= 60
+        && data.status in ['open', 'matched', 'recovered', 'archived']
+        && data.visibility == 'public'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateClues(data, itemId) {
+      return data.keys().hasAll(['itemId', 'ownerId', 'clues', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['itemId', 'ownerId', 'clues', 'createdAt', 'updatedAt'])
+        && data.itemId == itemId && isValidId(data.itemId)
+        && isValidId(data.ownerId)
+        && data.clues is string && data.clues.size() <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMatch(data) {
+      return data.keys().hasAll([
+          'lostItemId', 'foundItemId', 'lostOwnerId', 'foundOwnerId', 'participants',
+          'lostItemTitle', 'foundItemTitle', 'lostImageUrl', 'foundImageUrl', 'status',
+          'overallConfidence', 'visualScore', 'descriptionScore', 'locationScore', 'timeScore',
+          'distanceMeters', 'timeDeltaHours', 'reasoning', 'discrepancies',
+          'verificationQuestions', 'claimantAnswers', 'verificationVerdict',
+          'verificationConfidence', 'verificationSummary', 'handoffLocation',
+          'handoffTime', 'handoffCode', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'lostItemId', 'foundItemId', 'lostOwnerId', 'foundOwnerId', 'participants',
+          'lostItemTitle', 'foundItemTitle', 'lostImageUrl', 'foundImageUrl', 'status',
+          'overallConfidence', 'visualScore', 'descriptionScore', 'locationScore', 'timeScore',
+          'distanceMeters', 'timeDeltaHours', 'reasoning', 'discrepancies',
+          'verificationQuestions', 'claimantAnswers', 'verificationVerdict',
+          'verificationConfidence', 'verificationSummary', 'handoffLocation',
+          'handoffTime', 'handoffCode', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.lostItemId)
+        && isValidId(data.foundItemId)
+        && isValidId(data.lostOwnerId)
+        && isValidId(data.foundOwnerId)
+        && data.participants is list
+        && ((data.lostOwnerId == data.foundOwnerId && data.participants.size() == 1)
+          || (data.lostOwnerId != data.foundOwnerId && data.participants.size() == 2))
+        && data.lostOwnerId in data.participants
+        && data.foundOwnerId in data.participants
+        && data.lostItemTitle is string && data.lostItemTitle.size() <= 120
+        && data.foundItemTitle is string && data.foundItemTitle.size() <= 120
+        && data.lostImageUrl is string && data.lostImageUrl.size() <= 300
+        && data.foundImageUrl is string && data.foundImageUrl.size() <= 300
+        && data.status in ['pending_verification', 'needs_review', 'verified', 'handoff_scheduled', 'recovered', 'dismissed']
+        && data.overallConfidence is number && data.overallConfidence >= 0 && data.overallConfidence <= 100
+        && data.visualScore is number && data.visualScore >= 0 && data.visualScore <= 100
+        && data.descriptionScore is number && data.descriptionScore >= 0 && data.descriptionScore <= 100
+        && data.locationScore is number && data.locationScore >= 0 && data.locationScore <= 100
+        && data.timeScore is number && data.timeScore >= 0 && data.timeScore <= 100
+        && data.distanceMeters is number && data.distanceMeters >= -1 && data.distanceMeters <= 500000
+        && data.timeDeltaHours is number && data.timeDeltaHours >= -10000 && data.timeDeltaHours <= 10000
+        && data.reasoning is string && data.reasoning.size() <= 1000
+        && isBoundedStringList(data.discrepancies, 5, 250)
+        && isBoundedStringList(data.verificationQuestions, 5, 300)
+        && isBoundedStringList(data.claimantAnswers, 5, 500)
+        && data.verificationVerdict in ['pending', 'verified', 'needs_review', 'rejected']
+        && data.verificationConfidence is number && data.verificationConfidence >= 0 && data.verificationConfidence <= 100
+        && data.verificationSummary is string && data.verificationSummary.size() <= 1000
+        && data.handoffLocation is string && data.handoffLocation.size() <= 200
+        && data.handoffTime is string && data.handoffTime.size() <= 120
+        && data.handoffCode is string && data.handoffCode.size() <= 24
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, matchId) {
+      return data.keys().hasAll(['matchId', 'senderId', 'senderName', 'role', 'body', 'createdAt'])
+        && data.keys().hasOnly(['matchId', 'senderId', 'senderName', 'role', 'body', 'createdAt'])
+        && data.matchId == matchId && isValidId(data.matchId)
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.role in ['owner', 'finder', 'agent']
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 800
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'recipientId', 'senderId', 'matchId', 'itemId', 'type', 'title', 'body', 'read', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'recipientId', 'senderId', 'matchId', 'itemId', 'type', 'title', 'body', 'read', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.recipientId)
+        && isValidId(data.senderId)
+        && isValidId(data.matchId)
+        && isValidId(data.itemId)
+        && data.type in ['match_found', 'verification_ready', 'ownership_verified', 'handoff_scheduled', 'item_recovered']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 400
+        && data.read is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: users (Strict PII Isolation) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'seededDemo', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- Collection: items (Public Lost & Found Catalog, Zero PII) ---
+    match /items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && (existing().visibility == 'public' || existing().reporterId == request.auth.uid);
+      allow list: if isSignedIn() && (existing().visibility == 'public' || existing().reporterId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidItem(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidItem(incoming())
+        && existing().reporterId == request.auth.uid
+        && existing().status != 'recovered'
+        && incoming().reporterId == existing().reporterId
+        && incoming().type == existing().type
+        && incoming().visibility == existing().visibility
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update item details while open
+          (existing().status == 'open' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'description', 'locationName', 'locationZone', 'lat', 'lng',
+            'occurredAt', 'imageUrl', 'brand', 'primaryColor', 'material', 'distinguishingMarks', 'condition', 'updatedAt'
+          ])) ||
+          // Action 2: Transition item workflow status
+          (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(itemId)
+        && existing().reporterId == request.auth.uid
+        && existing().status != 'recovered';
+
+      // Subcollection: Reporter-only private verification clues (Master Gate)
+      match /private/{detailId} {
+        allow get: if isSignedIn()
+          && isValidId(itemId)
+          && isValidId(detailId)
+          && get(/databases/$(database)/documents/items/$(itemId)).data.reporterId == request.auth.uid;
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidId(itemId)
+          && isValidId(detailId)
+          && detailId == 'clues'
+          && isValidPrivateClues(incoming(), itemId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/items/$(itemId)).data.reporterId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(itemId)
+          && isValidId(detailId)
+          && detailId == 'clues'
+          && isValidPrivateClues(incoming(), itemId)
+          && incoming().itemId == existing().itemId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['clues', 'updatedAt'])
+          && get(/databases/$(database)/documents/items/$(itemId)).data.reporterId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(itemId)
+          && isValidId(detailId)
+          && get(/databases/$(database)/documents/items/$(itemId)).data.reporterId == request.auth.uid;
+      }
+    }
+
+    // --- Collection: matches (Participant-Scoped Autonomous Matches) ---
+    match /matches/{matchId} {
+      allow get: if isSignedIn()
+        && isValidId(matchId)
+        && request.auth.uid in existing().participants;
+      allow list: if isSignedIn()
+        && request.auth.uid in existing().participants;
+      allow create: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidMatch(incoming())
+        && incoming().createdBy == request.auth.uid
+        && request.auth.uid in incoming().participants
+        && incoming().status == 'pending_verification'
+        && incoming().verificationVerdict == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/items/$(incoming().lostItemId))
+        && exists(/databases/$(database)/documents/items/$(incoming().foundItemId))
+        && get(/databases/$(database)/documents/items/$(incoming().lostItemId)).data.type == 'lost'
+        && get(/databases/$(database)/documents/items/$(incoming().foundItemId)).data.type == 'found'
+        && get(/databases/$(database)/documents/items/$(incoming().lostItemId)).data.reporterId == incoming().lostOwnerId
+        && get(/databases/$(database)/documents/items/$(incoming().foundItemId)).data.reporterId == incoming().foundOwnerId;
+      allow update: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidMatch(incoming())
+        && request.auth.uid in existing().participants
+        && existing().status != 'recovered'
+        && existing().status != 'dismissed'
+        && incoming().lostItemId == existing().lostItemId
+        && incoming().foundItemId == existing().foundItemId
+        && incoming().lostOwnerId == existing().lostOwnerId
+        && incoming().foundOwnerId == existing().foundOwnerId
+        && incoming().participants == existing().participants
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Lost item owner submits ownership verification answers & AI adjudication result
+          (existing().lostOwnerId == request.auth.uid
+            && existing().status in ['pending_verification', 'needs_review']
+            && incoming().status in ['needs_review', 'verified', 'pending_verification']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'claimantAnswers', 'verificationVerdict', 'verificationConfidence', 'verificationSummary',
+              'status', 'handoffLocation', 'handoffCode', 'updatedAt'
+            ])) ||
+          // Action 2: Found item reporter reviews borderline verification & approves or declines
+          (existing().foundOwnerId == request.auth.uid
+            && existing().status in ['pending_verification', 'needs_review']
+            && incoming().status in ['verified', 'dismissed', 'needs_review']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'verificationVerdict', 'verificationSummary', 'status', 'handoffLocation', 'handoffCode', 'updatedAt'
+            ])) ||
+          // Action 3: Schedule or adjust safe public handoff after verification
+          (existing().status in ['verified', 'handoff_scheduled']
+            && incoming().status in ['verified', 'handoff_scheduled']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'handoffLocation', 'handoffTime', 'handoffCode', 'status', 'updatedAt'
+            ])) ||
+          // Action 4: Complete recovery once verified/scheduled
+          (existing().status in ['verified', 'handoff_scheduled']
+            && incoming().status == 'recovered'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          // Action 5: Dismiss a non-matching candidate
+          (existing().status in ['pending_verification', 'needs_review', 'verified']
+            && incoming().status == 'dismissed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+
+      // Subcollection: Recovery Coordination Messages (Master Gate)
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(matchId)
+          && isValidId(messageId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.participants;
+        allow list: if isSignedIn()
+          && isValidId(matchId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.participants;
+        allow create: if isVerifiedUser()
+          && isValidId(matchId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), matchId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.participants
+          && get(/databases/$(database)/documents/matches/$(matchId)).data.status != 'dismissed';
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // --- Collection: notifications (Recipient-Scoped Workflow Alerts) ---
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn()
+        && isValidId(notificationId)
+        && existing().recipientId == request.auth.uid;
+      allow list: if isSignedIn()
+        && existing().recipientId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().senderId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/matches/$(incoming().matchId))
+        && request.auth.uid in get(/databases/$(database)/documents/matches/$(incoming().matchId)).data.participants
+        && incoming().recipientId in get(/databases/$(database)/documents/matches/$(incoming().matchId)).data.participants;
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && existing().recipientId == request.auth.uid
+        && incoming().recipientId == existing().recipientId
+        && incoming().senderId == existing().senderId
+        && incoming().matchId == existing().matchId
+        && incoming().itemId == existing().itemId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+      allow delete: if isVerifiedUser()
+        && isValidId(notificationId)
+        && existing().recipientId == request.auth.uid;
+    }
+  }
+}

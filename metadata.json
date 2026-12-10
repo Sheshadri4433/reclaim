@@ -1,0 +1,6 @@
+{
+  "name": "Reclaim — AI Lost & Found Recovery Platform",
+  "description": "AI-powered Lost & Found platform that autonomously matches lost and found items across images, descriptions, timestamps, and locations, verifies ownership through tailored questions, and coordinates safe item recovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
